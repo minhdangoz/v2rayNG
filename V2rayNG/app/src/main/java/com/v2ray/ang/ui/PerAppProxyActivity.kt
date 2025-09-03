@@ -45,13 +45,49 @@ class PerAppProxyActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 binding.pbWaiting.show()
-                val blacklist = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+                // var blacklist = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+
+                var existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+
+                if (existingApps == null || existingApps.isEmpty()
+                    || !existingApps.contains("com.zhiliaoapp.musically.go")
+                    || !existingApps.contains("com.facebook.lite")
+                    || !existingApps.contains("com.facebook.katana")
+                    || !existingApps.contains("com.instagram.android")
+                    || !existingApps.contains("com.instagram.barcelona")
+                    || !existingApps.contains("com.google.android.gms")
+                    || !existingApps.contains("com.android.chrome")
+                    || !existingApps.contains("com.google.android.youtube")) {
+                    // Set TikTok Lite as default app
+                    val defaultApps = mutableSetOf<String>().apply {
+                        add("com.zhiliaoapp.musically.go") // TikTok Lite package name
+                        add("com.google.android.gms") // Youtube package name
+                        add("com.google.android.youtube") // Youtube package name
+                        add("com.android.chrome")
+                        add("com.facebook.katana")
+                        add("com.instagram.android")
+                        add("com.instagram.barcelona")
+                        add("com.facebook.lite")
+                    }
+
+
+                    existingApps = defaultApps
+
+                    // Save the default apps
+                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps)
+
+                    // Enable per-app proxy by default
+                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
+
+                    Log.i(AppConfig.TAG, "Initialized per-app proxy with TikTok Lite as default")
+                }
+
                 val apps = withContext(Dispatchers.IO) {
                     val appsList = AppManagerUtil.loadNetworkAppList(this@PerAppProxyActivity)
 
-                    if (blacklist != null) {
+                    if (existingApps != null) {
                         appsList.forEach { app ->
-                            app.isSelected = if (blacklist.contains(app.packageName)) 1 else 0
+                            app.isSelected = if (existingApps.contains(app.packageName)) 1 else 0
                         }
                         appsList.sortedWith { p1, p2 ->
                             when {
@@ -73,7 +109,7 @@ class PerAppProxyActivity : BaseActivity() {
                 }
 
                 appsAll = apps
-                adapter = PerAppProxyAdapter(this@PerAppProxyActivity, apps, blacklist)
+                adapter = PerAppProxyAdapter(this@PerAppProxyActivity, apps, existingApps)
                 binding.recyclerView.adapter = adapter
                 binding.pbWaiting.hide()
             } catch (e: Exception) {
@@ -85,7 +121,7 @@ class PerAppProxyActivity : BaseActivity() {
         binding.switchPerAppProxy.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, isChecked)
         }
-        binding.switchPerAppProxy.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false)
+        binding.switchPerAppProxy.isChecked = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, true)
 
         binding.switchBypassApps.setOnCheckedChangeListener { _, isChecked ->
             MmkvManager.encodeSettings(AppConfig.PREF_BYPASS_APPS, isChecked)

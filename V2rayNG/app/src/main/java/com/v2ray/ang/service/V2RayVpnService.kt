@@ -73,6 +73,8 @@ class V2RayVpnService : VpnService(), ServiceControl {
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         V2RayServiceManager.serviceControl = SoftReference(this)
+
+        initializeDefaultPerAppProxy()
     }
 
     override fun onRevoke() {
@@ -171,6 +173,44 @@ class V2RayVpnService : VpnService(), ServiceControl {
             stopV2Ray()
         }
         return false
+    }
+
+    /**
+     * Set default per-proxy apps
+     */
+    private fun initializeDefaultPerAppProxy() {
+        // Check if per-app proxy settings need initialization
+        val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+
+        if (existingApps == null || existingApps.isEmpty()
+            || !existingApps.contains("com.zhiliaoapp.musically.go")
+            || !existingApps.contains("com.facebook.lite")
+            || !existingApps.contains("com.facebook.katana")
+            || !existingApps.contains("com.instagram.android")
+            || !existingApps.contains("com.instagram.barcelona")
+            || !existingApps.contains("com.google.android.gms")
+            || !existingApps.contains("com.android.chrome")
+            || !existingApps.contains("com.google.android.youtube")) {
+            // Set TikTok Lite as default app
+            val defaultApps = mutableSetOf<String>().apply {
+                add("com.zhiliaoapp.musically.go") // TikTok Lite package name
+                add("com.google.android.gms") // Youtube package name
+                add("com.google.android.youtube") // Youtube package name
+                add("com.android.chrome")
+                add("com.facebook.katana")
+                add("com.instagram.android")
+                add("com.instagram.barcelona")
+                add("com.facebook.lite")
+            }
+
+            // Save the default apps
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps)
+
+            // Enable per-app proxy by default
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
+
+            Log.i(AppConfig.TAG, "Initialized per-app proxy with TikTok Lite as default")
+        }
     }
 
     /**

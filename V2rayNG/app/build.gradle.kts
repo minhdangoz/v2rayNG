@@ -1,7 +1,18 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     id("com.jaredsburrows.license")
+}
+val keystoreProperties = Properties()
+val keystorePropertiesFile = File(rootProject.projectDir, "keystore.properties")
+
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+} else {
+    println("--> keystore not exists ${keystorePropertiesFile.absoluteFile.path}")
 }
 
 android {
@@ -9,7 +20,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.v2ray.ang"
+        applicationId = "com.cmcmedia.proxy"
         minSdk = 21
         targetSdk = 35
         versionCode = 671
@@ -38,6 +49,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        register("releaseKey") {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = file(keystoreProperties.getProperty("storeFileRelease"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+            // If no keystore file, it will use debug signing
+        }
+        register("platformKey") {
+            if (keystorePropertiesFile.exists()) {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = file(keystoreProperties.getProperty("storeFilePlatform"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+            // If no keystore file, it will use debug signing
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -45,14 +77,19 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("releaseKey")
+        }
+
+        debug {
+            signingConfig = signingConfigs.getByName("releaseKey")
         }
     }
+
 
     flavorDimensions.add("distribution")
     productFlavors {
         create("fdroid") {
             dimension = "distribution"
-            applicationIdSuffix = ".fdroid"
             buildConfigField("String", "DISTRIBUTION", "\"F-Droid\"")
         }
         create("playstore") {

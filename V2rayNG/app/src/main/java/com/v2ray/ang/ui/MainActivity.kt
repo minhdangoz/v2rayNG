@@ -32,6 +32,7 @@ import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.R
 import com.v2ray.ang.databinding.ActivityMainBinding
 import com.v2ray.ang.dto.EConfigType
+import com.v2ray.ang.dto.ProfileItem
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError
 import com.v2ray.ang.handler.AngConfigManager
@@ -45,6 +46,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
+import androidx.core.net.toUri
 
 class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedListener {
     private val binding by lazy {
@@ -77,6 +80,14 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
     private var mItemTouchHelper: ItemTouchHelper? = null
     val mainViewModel: MainViewModel by viewModels()
 
+    companion object {
+        private const val TAG = "MainActivity"
+        private const val EXTRA_PROXY_DATA = "proxy_data"
+        private const val ACTION_AUTO_CONNECT       = "com.v2ray.ang.AUTO_CONNECT_PROXY"
+        private const val ACTION_STOP_CONNECTION    = "com.v2ray.ang.DISCONNECT"
+        private const val ACTION_ADD_APP    = "com.v2ray.ang.ADD_APP"
+        private const val ACTION_REMOVE_APP    = "com.v2ray.ang.REMOVE_APP"
+    }
     // register activity result for requesting permission
     private val requestPermissionLauncher =
         registerForActivityResult(
@@ -194,6 +205,282 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
                 }
             }
         })
+
+
+        // NEW: Handle auto proxy connection intent
+        handleAutoProxyIntent(intent)
+    }
+
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleAutoProxyIntent(intent)
+    }
+
+    /**
+     * NEW: Handle automatic proxy connection from external apps
+     */
+    private fun handleAutoProxyIntent(intent: Intent) {
+
+        when (intent.action) {
+            ACTION_AUTO_CONNECT -> {
+                val proxyData = intent.getStringExtra(EXTRA_PROXY_DATA)
+                if (!proxyData.isNullOrEmpty()) {
+                    Log.d(AppConfig.TAG, "Received auto connect intent with proxy data: $proxyData")
+                    handleAutoConnect(proxyData)
+                } else {
+                    Log.w(AppConfig.TAG, "Auto connect intent received but proxy data is empty")
+                    toastError("No proxy data provided")
+                }
+            }
+            ACTION_STOP_CONNECTION -> { // NEW
+                Log.d(AppConfig.TAG, "Received stop connection intent")
+                stopVpnConnection()
+            }
+
+            ACTION_ADD_APP -> {
+                val packageName = intent.getStringExtra(EXTRA_PROXY_DATA)
+                Log.d(AppConfig.TAG, "Received add app intent with package: $packageName")
+                addApp(packageName)
+            }
+
+            ACTION_REMOVE_APP -> {
+                val packageName = intent.getStringExtra(EXTRA_PROXY_DATA)
+                Log.d(AppConfig.TAG, "Received remove app intent with package: $packageName")
+                removeApp(packageName)
+            }
+        }
+    }
+
+    private fun addApp(packageName: String?) {
+        if (packageName.isNullOrBlank()) return
+
+        val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET).orEmpty()
+
+        if (!existingApps.contains(packageName)) {
+            val updatedApps = existingApps.toMutableSet().apply { add(packageName) }
+
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, updatedApps)
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
+
+            Log.i(AppConfig.TAG, "addApp: Added $packageName and enabled per-app proxy")
+        }
+    }
+
+    private fun removeApp(packageName: String?) {
+        if (packageName.isNullOrBlank()) return
+        val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET).orEmpty()
+        if (existingApps.contains(packageName)) {
+            val updatedApps = existingApps.toMutableSet().apply { remove(packageName) }
+            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, updatedApps)
+
+            if (updatedApps.isEmpty()) {
+                MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, false)
+            }
+            Log.i(AppConfig.TAG, "removeApp: Removed $packageName and disabled per-app proxy")
+        }
+    }
+
+    private fun stopVpnConnection() {
+        lifecycleScope.launch(Dispatchers.Main) {
+            try {
+                Log.d(AppConfig.TAG, "Stopping VPN connection...")
+
+                // Check if VPN is currently running
+                if (mainViewModel.isRunning.value == true) {
+                    // Stop the V2Ray service
+                    V2RayServiceManager.stopVService(this@MainActivity)
+
+                    // Wait a moment for the service to stop
+                    delay(500)
+
+                    Log.d(AppConfig.TAG, "VPN connection stopped successfully")
+                    toast("VPN connection stopped")
+                } else {
+                    Log.d(AppConfig.TAG, "VPN is not currently running")
+                    toast("VPN is not running")
+                }
+            } catch (e: Exception) {
+                Log.e(AppConfig.TAG, "Error stopping VPN connection", e)
+                toastError("Failed to stop VPN: ${e.message}")
+            }
+        }
+    }
+
+    private fun handleAutoConnect(proxyData: String) {
+        Log.i(TAG, "Auto-connect: Received proxy data: $proxyData")
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val config = parseProxyData(proxyData)
+                if (config != null) {
+                    Log.i(TAG, "Auto-connect: Parsed config successfully: ${config.remarks}")
+
+                    val existingGuid = findExistingConfig(config.server, config.serverPort, config.configType)
+                    val guid = if (existingGuid != null) {
+                        Log.i(TAG, "Auto-connect: Using existing config: $existingGuid")
+                        existingGuid
+                    } else {
+                        val newGuid = UUID.randomUUID().toString()
+                        MmkvManager.encodeServerConfig(newGuid, config)
+                        Log.i(TAG, "Auto-connect: Created new config: $newGuid")
+                        newGuid
+                    }
+
+                    launch(Dispatchers.Main) {
+                        MmkvManager.setSelectServer(guid)
+                        mainViewModel.reloadServerList()
+
+                        if (mainViewModel.isRunning.value != true) {
+                            if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
+                                val vpnIntent = VpnService.prepare(this@MainActivity)
+                                if (vpnIntent == null) {
+                                    startV2Ray()
+                                } else {
+                                    requestVpnPermission.launch(vpnIntent)
+                                }
+                            } else {
+                                startV2Ray()
+                            }
+                        }
+                        toast("Auto-connected to ${config.remarks}")
+                    }
+                } else {
+                    Log.e(TAG, "Auto-connect: Failed to parse proxy data")
+                    launch(Dispatchers.Main) {
+                        toast("Invalid proxy data format")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Auto-connect: Exception occurred", e)
+                launch(Dispatchers.Main) {
+                    toast("Failed to auto-connect: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun parseProxyData(proxyData: String): ProfileItem? {
+        return try {
+            val normalized = if ("://" !in proxyData) {
+                "http://$proxyData"   // default to http only if no scheme provided
+            } else {
+                proxyData
+            }
+
+            val uri = normalized.toUri()
+            val scheme = uri.scheme?.lowercase() ?: "http"
+            val host = uri.host
+            val port = uri.port
+            val userInfo = uri.userInfo
+            Log.d(TAG, "--> parseProxyData uri :: $uri")
+            Log.d(TAG, "--> parseProxyData scheme :: $scheme")
+            Log.d(TAG, "--> parseProxyData host :: $host | port :: $port")
+
+            if (host.isNullOrEmpty()) return null
+
+            // Parse username and password if present
+            var username = ""
+            var password = ""
+            if (!userInfo.isNullOrEmpty()) {
+                val parts = userInfo.split(":")
+                username = parts.getOrNull(0) ?: ""
+                password = parts.getOrNull(1) ?: ""
+            }
+
+            val config = when (scheme) {
+                "http" -> createHttpConfig(host, port, username, password)
+                "https" -> createHttpsConfig(host, port, username, password)
+                "socks5", "socks" -> createSocksConfig(host, port, username, password)
+                "vmess" -> parseVmessConfig(proxyData)
+                "vless" -> parseVlessConfig(proxyData)
+                "trojan" -> parseTrojanConfig(proxyData)
+                "ss" -> parseShadowsocksConfig(proxyData)
+                else -> {
+                    // Default to HTTP proxy
+                    createHttpConfig(host, port, username, password)
+                }
+            }
+
+            config
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun createHttpConfig(host: String, port: Int, username: String, password: String): ProfileItem {
+        val config = ProfileItem.create(EConfigType.HTTP)
+        config.remarks = "Auto-HTTP-${host}:${if (port > 0) port else 8080}"
+        config.server = host
+        config.serverPort = if (port > 0) port.toString() else "8080"
+        config.username = username
+        config.password = password
+        config.subscriptionId = "auto_connect"
+        return config
+    }
+
+    private fun createHttpsConfig(host: String, port: Int, username: String, password: String): ProfileItem {
+        val config = createHttpConfig(host, port, username, password)
+        config.remarks = "Auto-HTTPS-${host}:${if (port > 0) port else 443}"
+        config.serverPort = if (port > 0) port.toString() else "443"
+        config.security = "tls"
+        return config
+    }
+
+    private fun createSocksConfig(host: String, port: Int, username: String, password: String): ProfileItem {
+        val config = ProfileItem.create(EConfigType.SOCKS)
+        config.remarks = "Auto-SOCKS-${host}:${if (port > 0) port else 1080}"
+        config.server = host
+        config.serverPort = if (port > 0) port.toString() else "1080"
+        config.username = username
+        config.password = password
+        config.subscriptionId = "auto_connect"
+        return config
+    }
+    // Add parsing methods for other protocols
+    private fun parseVmessConfig(proxyData: String): ProfileItem? {
+        // Implement VMess parsing if needed
+        return null
+    }
+
+    private fun parseVlessConfig(proxyData: String): ProfileItem? {
+        // Implement VLESS parsing if needed
+        return null
+    }
+
+    private fun parseTrojanConfig(proxyData: String): ProfileItem? {
+        // Implement Trojan parsing if needed
+        return null
+    }
+
+    private fun parseShadowsocksConfig(proxyData: String): ProfileItem? {
+        // Implement Shadowsocks parsing if needed
+        return null
+    }
+
+    private suspend fun findExistingConfig(server: String?, port: String?, configType: EConfigType): String? {
+        return withContext(Dispatchers.IO) {
+            try {
+                // Get all server configs
+                val serverList = MmkvManager.decodeServerList()
+
+                // Find server with matching host, port and config type
+                for (guid in serverList) {
+                    val config = MmkvManager.decodeServerConfig(guid)
+                    if (config != null &&
+                        config.server == server &&
+                        config.serverPort == port &&
+                        config.configType == configType) {
+                        Log.d(TAG, "Found existing server with GUID: $guid")
+                        return@withContext guid
+                    }
+                }
+                return@withContext null
+            } catch (e: Exception) {
+                Log.e(TAG, "Error checking for existing server", e)
+                return@withContext null
+            }
+        }
     }
 
     @SuppressLint("NotifyDataSetChanged")
@@ -459,7 +746,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
             val clipboard = Utils.getClipboard(this)
             importBatchConfig(clipboard)
         } catch (e: Exception) {
-            Log.e(AppConfig.TAG, "Failed to import config from clipboard", e)
+            Log.e(TAG, "Failed to import config from clipboard", e)
             return false
         }
         return true
@@ -489,7 +776,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
                     toastError(R.string.toast_failure)
                     binding.pbWaiting.hide()
                 }
-                Log.e(AppConfig.TAG, "Failed to import batch config", e)
+                Log.e(TAG, "Failed to import batch config", e)
             }
         }
     }
@@ -501,7 +788,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
         try {
             showFileChooser()
         } catch (e: Exception) {
-            Log.e(AppConfig.TAG, "Failed to import config from local file", e)
+            Log.e(TAG, "Failed to import config from local file", e)
             return false
         }
         return true
@@ -650,7 +937,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
                     importBatchConfig(input?.bufferedReader()?.readText())
                 }
             } catch (e: Exception) {
-                Log.e(AppConfig.TAG, "Failed to read content from URI", e)
+                Log.e(TAG, "Failed to read content from URI", e)
             }
         } else {
             requestPermissionLauncher.launch(permission)
