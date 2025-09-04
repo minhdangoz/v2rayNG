@@ -19,6 +19,7 @@ import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.extension.v2RayApplication
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.service.V2RayVpnService.Companion.initializeDefaultPerAppProxy
 import com.v2ray.ang.util.AppManagerUtil
 import com.v2ray.ang.util.HttpUtil
 import com.v2ray.ang.util.Utils
@@ -43,78 +44,63 @@ class PerAppProxyActivity : BaseActivity() {
         addCustomDividerToRecyclerView(binding.recyclerView, this, R.drawable.custom_divider)
 
         lifecycleScope.launch {
+            binding.pbWaiting.show()
             try {
-                binding.pbWaiting.show()
-                // var blacklist = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+                // 🔑 Ensure proxy list is initialized (remote → fallback local)
+                val initialized = initializeDefaultPerAppProxy(this@PerAppProxyActivity)
 
-                var existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+                // Load whatever is stored after initialization
+                var existingApps =
+                    MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.toMutableSet()
 
-                if (existingApps == null || existingApps.isEmpty()
-                    || !existingApps.contains("com.zhiliaoapp.musically.go")
-                    || !existingApps.contains("com.facebook.lite")
-                    || !existingApps.contains("com.facebook.katana")
-                    || !existingApps.contains("com.instagram.android")
-                    || !existingApps.contains("com.instagram.barcelona")
-                    || !existingApps.contains("com.google.android.gms")
-                    || !existingApps.contains("com.android.chrome")
-                    || !existingApps.contains("com.google.android.youtube")) {
-                    // Set TikTok Lite as default app
-                    val defaultApps = mutableSetOf<String>().apply {
-                        add("com.zhiliaoapp.musically.go") // TikTok Lite package name
-                        add("com.google.android.gms") // Youtube package name
-                        add("com.google.android.youtube") // Youtube package name
-                        add("com.android.chrome")
-                        add("com.facebook.katana")
-                        add("com.instagram.android")
-                        add("com.instagram.barcelona")
-                        add("com.facebook.lite")
-                    }
+                if (!initialized || existingApps.isNullOrEmpty()) {
+                    // fallback defaults if for some reason still missing
+                    existingApps = mutableSetOf(
+                        "com.zhiliaoapp.musically.go", // TikTok Lite
+                        "com.google.android.youtube",  // YouTube
+                        "com.android.chrome",          // Chrome
+                        "com.facebook.katana",         // Facebook
+                        "com.instagram.android",       // Instagram
+                        "com.instagram.barcelona",     // Threads
+                        "com.facebook.lite"            // Facebook Lite
+                    )
 
+                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, existingApps)
 
-                    existingApps = defaultApps
-
-                    // Save the default apps
-                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps)
-
-                    // Enable per-app proxy by default
-                    MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
-
-                    Log.i(AppConfig.TAG, "Initialized per-app proxy with TikTok Lite as default")
+                    Log.i(AppConfig.TAG, "Per-app proxy list fallback applied: $existingApps")
                 }
 
+                // 🔑 Load apps and mark selections
                 val apps = withContext(Dispatchers.IO) {
                     val appsList = AppManagerUtil.loadNetworkAppList(this@PerAppProxyActivity)
 
-                    if (existingApps != null) {
-                        appsList.forEach { app ->
-                            app.isSelected = if (existingApps.contains(app.packageName)) 1 else 0
+                    appsList.forEach { app ->
+                        app.isSelected = if (existingApps.contains(app.packageName) == true) 1 else 0
+                    }
+
+                    // Sorting: selected first → user apps → name
+                    appsList.sortedWith { p1, p2 ->
+                        when {
+                            p1.isSelected > p2.isSelected -> -1
+                            p1.isSelected < p2.isSelected -> 1
+                            p1.isSystemApp > p2.isSystemApp -> 1
+                            p1.isSystemApp < p2.isSystemApp -> -1
+                            p1.appName.lowercase() > p2.appName.lowercase() -> 1
+                            p1.appName.lowercase() < p2.appName.lowercase() -> -1
+                            p1.packageName > p2.packageName -> 1
+                            p1.packageName < p2.packageName -> -1
+                            else -> 0
                         }
-                        appsList.sortedWith { p1, p2 ->
-                            when {
-                                p1.isSelected > p2.isSelected -> -1
-                                p1.isSelected < p2.isSelected -> 1
-                                p1.isSystemApp > p2.isSystemApp -> 1
-                                p1.isSystemApp < p2.isSystemApp -> -1
-                                p1.appName.lowercase() > p2.appName.lowercase() -> 1
-                                p1.appName.lowercase() < p2.appName.lowercase() -> -1
-                                p1.packageName > p2.packageName -> 1
-                                p1.packageName < p2.packageName -> -1
-                                else -> 0
-                            }
-                        }
-                    } else {
-                        val collator = Collator.getInstance()
-                        appsList.sortedWith(compareBy(collator) { it.appName })
                     }
                 }
 
                 appsAll = apps
                 adapter = PerAppProxyAdapter(this@PerAppProxyActivity, apps, existingApps)
                 binding.recyclerView.adapter = adapter
-                binding.pbWaiting.hide()
             } catch (e: Exception) {
+                Log.e(AppConfig.TAG, "Error initializing per-app proxy activity", e)
+            } finally {
                 binding.pbWaiting.hide()
-                Log.e(ANG_PACKAGE, "Error loading apps", e)
             }
         }
 

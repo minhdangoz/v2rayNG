@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import androidx.core.net.toUri
+import com.v2ray.ang.service.V2RayVpnService.Companion.initializeDefaultPerAppProxy
 
 class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedListener {
     private val binding by lazy {
@@ -570,6 +571,10 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
     public override fun onResume() {
         super.onResume()
         mainViewModel.reloadServerList()
+
+        lifecycleScope.launch {
+            initializeDefaultPerAppProxy(this@MainActivity)
+        }
     }
 
     public override fun onPause() {

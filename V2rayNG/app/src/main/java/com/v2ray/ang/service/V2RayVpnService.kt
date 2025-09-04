@@ -18,12 +18,20 @@ import androidx.annotation.RequiresApi
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.api.ApiResult
+import com.v2ray.ang.api.MdmApiService
+import com.v2ray.ang.api.MdmRetrofitClient
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.V2RayServiceManager
 import com.v2ray.ang.util.MyContextWrapper
 import com.v2ray.ang.util.Utils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.lang.ref.SoftReference
 
 class V2RayVpnService : VpnService(), ServiceControl {
@@ -31,15 +39,6 @@ class V2RayVpnService : VpnService(), ServiceControl {
     private var isRunning = false
     private var tun2SocksService: Tun2SocksControl? = null
 
-    /**destroy
-     * Unfortunately registerDefaultNetworkCallback is going to return our VPN interface: https://android.googlesource.com/platform/frameworks/base/+/dda156ab0c5d66ad82bdcf76cda07cbc0a9c8a2e
-     *
-     * This makes doing a requestNetwork with REQUEST necessary so that we don't get ALL possible networks that
-     * satisfies default network capabilities but only THE default network. Unfortunately we need to have
-     * android.permission.CHANGE_NETWORK_STATE to be able to call requestNetwork.
-     *
-     * Source: https://android.googlesource.com/platform/frameworks/base/+/2df4c7d/services/core/java/com/android/server/ConnectivityService.java#887
-     */
     @delegate:RequiresApi(Build.VERSION_CODES.P)
     private val defaultNetworkRequest by lazy {
         NetworkRequest.Builder()
@@ -68,13 +67,79 @@ class V2RayVpnService : VpnService(), ServiceControl {
         }
     }
 
+    companion object{
+        /**
+         * Initialize default per-app proxy list from backend.
+         * Includes retry mechanism with exponential backoff.
+         */
+        suspend fun initializeDefaultPerAppProxy(context: Context): Boolean =
+            withContext(Dispatchers.IO) {
+                val mdmApiService: MdmApiService =
+                    MdmRetrofitClient.createService(context, MdmApiService::class.java)
+
+                val maxRetries = 3
+                var attempt = 0
+                var success = false
+                var defaultApps: Set<String> = emptySet()
+
+                while (attempt < maxRetries && !success) {
+                    attempt++
+                    try {
+                        val result = mdmApiService.getPerAppProxyList()
+                        when (result) {
+                            is ApiResult.Success -> {
+                                defaultApps = result.data.data.toSet()
+                                success = true
+
+                                val enabled = result.data.enabled
+                                MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, enabled)
+                            }
+                            is ApiResult.Error -> {
+                                Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - API error: ${result.message}")
+                            }
+                            is ApiResult.NetworkError -> {
+                                Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - Network error: ${result.message}")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - Exception: ${e.message}", e)
+                    }
+
+                    if (!success && attempt < maxRetries) {
+                        val delayTime = 1000L * attempt * attempt
+                        Log.w(AppConfig.TAG, "Retrying in ${delayTime}ms...")
+                        delay(delayTime)
+                    }
+                }
+
+                // fallback: local hardcoded defaults if remote failed
+                if (!success) {
+                    Log.w(AppConfig.TAG, "Falling back to local default app list")
+                    defaultApps = setOf(
+                        "com.zhiliaoapp.musically.go", // TikTok Lite
+                        "com.google.android.youtube",  // YouTube
+                        "com.android.chrome",          // Chrome
+                        "com.facebook.katana",         // Facebook
+                        "com.instagram.android",       // Instagram
+                        "com.instagram.barcelona",     // Threads
+                        "com.facebook.lite"            // Facebook Lite
+                    )
+                }
+
+                MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps.toMutableSet())
+
+                Log.i(AppConfig.TAG, "Initialized per-app proxy list: $defaultApps")
+
+                return@withContext true
+            }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         V2RayServiceManager.serviceControl = SoftReference(this)
 
-        initializeDefaultPerAppProxy()
     }
 
     override fun onRevoke() {
@@ -92,12 +157,22 @@ class V2RayVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (V2RayServiceManager.startCoreLoop()) {
-            startService()
+        CoroutineScope(Dispatchers.IO).launch {
+            val initialized = initializeDefaultPerAppProxy(this@V2RayVpnService)
+
+            if (initialized) {
+                Log.i(AppConfig.TAG, "Proxy list ready, starting VPN core loop")
+                if (V2RayServiceManager.startCoreLoop()) {
+                    withContext(Dispatchers.Main) { startService() }
+                }
+            } else {
+                Log.e(AppConfig.TAG, "Proxy list not initialized, VPN not started")
+                stopSelf()
+            }
         }
         return START_STICKY
-        //return super.onStartCommand(intent, flags, startId)
     }
+
 
     override fun getService(): Service {
         return this
@@ -175,43 +250,6 @@ class V2RayVpnService : VpnService(), ServiceControl {
         return false
     }
 
-    /**
-     * Set default per-proxy apps
-     */
-    private fun initializeDefaultPerAppProxy() {
-        // Check if per-app proxy settings need initialization
-        val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
-
-        if (existingApps == null || existingApps.isEmpty()
-            || !existingApps.contains("com.zhiliaoapp.musically.go")
-            || !existingApps.contains("com.facebook.lite")
-            || !existingApps.contains("com.facebook.katana")
-            || !existingApps.contains("com.instagram.android")
-            || !existingApps.contains("com.instagram.barcelona")
-            || !existingApps.contains("com.google.android.gms")
-            || !existingApps.contains("com.android.chrome")
-            || !existingApps.contains("com.google.android.youtube")) {
-            // Set TikTok Lite as default app
-            val defaultApps = mutableSetOf<String>().apply {
-                add("com.zhiliaoapp.musically.go") // TikTok Lite package name
-                add("com.google.android.gms") // Youtube package name
-                add("com.google.android.youtube") // Youtube package name
-                add("com.android.chrome")
-                add("com.facebook.katana")
-                add("com.instagram.android")
-                add("com.instagram.barcelona")
-                add("com.facebook.lite")
-            }
-
-            // Save the default apps
-            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps)
-
-            // Enable per-app proxy by default
-            MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, true)
-
-            Log.i(AppConfig.TAG, "Initialized per-app proxy with TikTok Lite as default")
-        }
-    }
 
     /**
      * Configures the basic network settings for the VPN.
