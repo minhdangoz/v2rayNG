@@ -1,3 +1,4 @@
+import com.android.build.gradle.internal.api.ApkVariantOutputImpl
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -114,45 +115,62 @@ android {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
-    applicationVariants.all {
+
+    android.applicationVariants.all {
         val variant = this
         val isFdroid = variant.productFlavors.any { it.name == "fdroid" }
         if (isFdroid) {
-            val versionCodes =
-                mapOf(
-                    "armeabi-v7a" to 2, "arm64-v8a" to 1, "x86" to 4, "x86_64" to 3, "universal" to 0
-                )
+            val versionCodes = mapOf(
+                "armeabi-v7a" to 2,
+                "arm64-v8a" to 1,
+                "x86" to 4,
+                "x86_64" to 3,
+                "universal" to 0
+            )
 
             variant.outputs
-                .map { it as com.android.build.gradle.internal.api.ApkVariantOutputImpl }
+                .map { it as ApkVariantOutputImpl }
                 .forEach { output ->
                     val abi = output.getFilter("ABI") ?: "universal"
-                    output.outputFileName = "C-PROXY_${variant.versionName}-fdroid_${abi}.apk"
+                    val newFileName = "C-PROXY_${variant.versionName}-fdroid_${abi}.apk"
+                    output.outputFileName = newFileName
+
+                    // ✅ unique copy task per ABI
+                    val copyTaskName = "copy${variant.name.capitalize()}${abi.capitalize()}Apk"
+                    val copyApkTask = tasks.register(copyTaskName, Copy::class) {
+                        from(output.outputFile.parent)
+                        include(output.outputFile.name)
+                        into("${rootProject.projectDir}/cmc")
+                        rename(output.outputFile.name, newFileName)
+                    }
+
+                    tasks.named("assemble${variant.name.capitalize()}").configure {
+                        finalizedBy(copyApkTask)
+                    }
+
                     if (versionCodes.containsKey(abi)) {
                         output.versionCodeOverride =
                             (100 * variant.versionCode + versionCodes[abi]!!).plus(5000000)
-                    } else {
-                        return@forEach
                     }
                 }
         } else {
-            val versionCodes =
-                mapOf("armeabi-v7a" to 4, "arm64-v8a" to 4, "x86" to 4, "x86_64" to 4, "universal" to 4)
+            val versionCodes = mapOf(
+                "armeabi-v7a" to 4,
+                "arm64-v8a" to 4,
+                "x86" to 4,
+                "x86_64" to 4,
+                "universal" to 4
+            )
 
             variant.outputs
-                .map { it as com.android.build.gradle.internal.api.ApkVariantOutputImpl }
+                .map { it as ApkVariantOutputImpl }
                 .forEach { output ->
-                    val abi = if (output.getFilter("ABI") != null)
-                        output.getFilter("ABI")
-                    else
-                        "universal"
-
+                    val abi = output.getFilter("ABI") ?: "universal"
                     output.outputFileName = "C-PROXY_${variant.versionName}_${abi}.apk"
+
                     if (versionCodes.containsKey(abi)) {
                         output.versionCodeOverride =
                             (1000000 * versionCodes[abi]!!).plus(variant.versionCode)
-                    } else {
-                        return@forEach
                     }
                 }
         }
