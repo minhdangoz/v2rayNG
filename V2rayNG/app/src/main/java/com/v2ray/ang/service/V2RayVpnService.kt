@@ -115,15 +115,20 @@ class V2RayVpnService : VpnService(), ServiceControl {
                 // fallback: local hardcoded defaults if remote failed
                 if (!success) {
                     Log.w(AppConfig.TAG, "Falling back to local default app list")
-                    defaultApps = setOf(
-                        "com.zhiliaoapp.musically.go", // TikTok Lite
-                        "com.google.android.youtube",  // YouTube
-                        "com.android.chrome",          // Chrome
-                        "com.facebook.katana",         // Facebook
-                        "com.instagram.android",       // Instagram
-                        "com.instagram.barcelona",     // Threads
-                        "com.facebook.lite"            // Facebook Lite
-                    )
+                    // Fall back to saved list or hardcoded if empty
+                    val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET).orEmpty()
+                    defaultApps = existingApps.ifEmpty {
+                        setOf(
+                            "com.zhiliaoapp.musically.go", // TikTok Lite
+                            "com.google.android.youtube",  // YouTube
+                            "com.android.chrome",          // Chrome
+                            "com.facebook.katana",         // Facebook
+                            "com.instagram.android",       // Instagram
+                            "com.instagram.barcelona",     // Threads
+                            "com.facebook.lite"            // Facebook Lite
+                        )
+                    }
+
                 }
 
                 MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps.toMutableSet())

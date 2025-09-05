@@ -317,7 +317,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
                 if (config != null) {
                     Log.i(TAG, "Auto-connect: Parsed config successfully: ${config.remarks}")
 
-                    val existingGuid = findExistingConfig(config.server, config.serverPort, config.configType)
+                    val existingGuid = findExistingConfig(config.server, config.serverPort, config.username, config.password, config.configType)
                     val guid = if (existingGuid != null) {
                         Log.i(TAG, "Auto-connect: Using existing config: $existingGuid")
                         existingGuid
@@ -363,10 +363,21 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
 
     private fun parseProxyData(proxyData: String): ProfileItem? {
         return try {
-            val normalized = if ("://" !in proxyData) {
-                "http://$proxyData"   // default to http only if no scheme provided
-            } else {
-                proxyData
+            val normalized = when {
+                "://" in proxyData -> proxyData
+                else -> {
+                    // Parse the format: host:port:username:password
+                    val parts = proxyData.split(":")
+                    if (parts.size >= 4) {
+                        val host = parts[0]
+                        val port = parts[1]
+                        val username = parts[2]
+                        val password = parts.drop(3).joinToString(":")
+                        "http://$username:$password@$host:$port"
+                    } else {
+                        "http://$proxyData"
+                    }
+                }
             }
 
             val uri = normalized.toUri()
@@ -374,21 +385,25 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
             val host = uri.host
             val port = uri.port
             val userInfo = uri.userInfo
-            Log.d(TAG, "--> parseProxyData uri :: $uri")
-            Log.d(TAG, "--> parseProxyData scheme :: $scheme")
-            Log.d(TAG, "--> parseProxyData host :: $host | port :: $port")
 
-            if (host.isNullOrEmpty()) return null
-
-            // Parse username and password if present
-            var username = ""
-            var password = ""
-            if (!userInfo.isNullOrEmpty()) {
-                val parts = userInfo.split(":")
-                username = parts.getOrNull(0) ?: ""
-                password = parts.getOrNull(1) ?: ""
+            if (host == null || port == -1) {
+                Log.e(TAG, "Invalid proxy format: missing host or port")
+                return null
             }
 
+            // Extract username and password if present
+            val (username, password) = if (userInfo != null && ":" in userInfo) {
+                val parts = userInfo.split(":", limit = 2)
+                parts[0] to parts[1]
+            } else {
+                "" to ""
+            }
+
+            Log.d(TAG, "--> parseProxyData scheme :: $scheme")
+            Log.d(TAG, "--> parseProxyData host :: $host | port :: $port")
+            Log.d(TAG, "--> parseProxyData username :: $username | password : $password")
+
+            // Create config based on scheme
             val config = when (scheme) {
                 "http" -> createHttpConfig(host, port, username, password)
                 "https" -> createHttpsConfig(host, port, username, password)
@@ -404,7 +419,9 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
             }
 
             config
+
         } catch (e: Exception) {
+            Log.e(TAG, "Error parsing proxy data: $proxyData", e)
             null
         }
     }
@@ -459,7 +476,7 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
         return null
     }
 
-    private suspend fun findExistingConfig(server: String?, port: String?, configType: EConfigType): String? {
+    private suspend fun findExistingConfig(server: String?, port: String?, username: String?, password: String?, configType: EConfigType): String? {
         return withContext(Dispatchers.IO) {
             try {
                 // Get all server configs
@@ -471,6 +488,8 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
                     if (config != null &&
                         config.server == server &&
                         config.serverPort == port &&
+                        config.username == username &&
+                        config.password == password &&
                         config.configType == configType) {
                         Log.d(TAG, "Found existing server with GUID: $guid")
                         return@withContext guid

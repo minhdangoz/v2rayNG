@@ -5,6 +5,7 @@ import androidx.multidex.MultiDexApplication
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.tencent.mmkv.MMKV
+import com.tencent.mmkv.MMKVLogLevel
 import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.handler.SettingsManager
 
@@ -33,7 +34,7 @@ AngApplication : MultiDexApplication() {
     override fun onCreate() {
         super.onCreate()
 
-        MMKV.initialize(this)
+        MMKV.initialize(this, MMKVLogLevel.LevelWarning)
 
         SettingsManager.setNightMode()
         // Initialize WorkManager with the custom configuration
