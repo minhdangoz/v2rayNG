@@ -144,15 +144,20 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
 
         binding.fab.setOnClickListener {
             if (mainViewModel.isRunning.value == true) {
+                toast("VPN is running. STOP SERVICE NOW")
                 V2RayServiceManager.stopVService(this)
             } else if ((MmkvManager.decodeSettingsString(AppConfig.PREF_MODE) ?: VPN) == VPN) {
+                toast("VPN is not running. START SERVICE NOW")
                 val intent = VpnService.prepare(this)
                 if (intent == null) {
+                    toast("startV2Ray")
                     startV2Ray()
                 } else {
+                    toast("VPN permission not granted")
                     requestVpnPermission.launch(intent)
                 }
             } else {
+                toast("VPN is not running. START SERVICE NOW")
                 startV2Ray()
             }
         }
@@ -386,6 +391,10 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
             val port = uri.port
             val userInfo = uri.userInfo
 
+
+            Log.d(TAG, "--> parseProxyData scheme :: $scheme")
+            Log.d(TAG, "--> parseProxyData host :: $host | port :: $port")
+
             if (host == null || port == -1) {
                 Log.e(TAG, "Invalid proxy format: missing host or port")
                 return null
@@ -398,9 +407,6 @@ class MainActivity : BaseActivity(), NavigationView.OnNavigationItemSelectedList
             } else {
                 "" to ""
             }
-
-            Log.d(TAG, "--> parseProxyData scheme :: $scheme")
-            Log.d(TAG, "--> parseProxyData host :: $host | port :: $port")
             Log.d(TAG, "--> parseProxyData username :: $username | password : $password")
 
             // Create config based on scheme

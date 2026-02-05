@@ -68,13 +68,6 @@ object MdmRetrofitClient{
 
                 chain.proceed(request)
             }
-            .addNetworkInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                // Cache for a week
-                response.newBuilder()
-                    .header("Cache-Control", "public, max-age=60") // 1 minute fresh
-                    .build()
-            }
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

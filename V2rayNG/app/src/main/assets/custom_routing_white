@@ -92,5 +92,13 @@
     "domain": [
       "geosite:cn"
     ]
+  },
+  {
+    "remarks": "auto-apis",
+    "outboundTag": "direct",
+    "domain": [
+      "domain:api.idnetwork.com.vn",
+      "domain:mdm.thanglam.info"
+    ]
   }
 ]

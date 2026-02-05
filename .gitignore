@@ -65,3 +65,4 @@ V2rayNG/app/google-services.json
 Thumbs.db
 .DS_Store
 /V2rayNG/.kotlin
+/V2rayNG/app/fdroid

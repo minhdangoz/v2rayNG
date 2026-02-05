@@ -571,7 +571,7 @@ class ServerActivity : BaseActivity() {
 
         val allowInsecure =
             if (allowInsecureField == null || allowinsecures[allowInsecureField].isBlank()) {
-                MmkvManager.decodeSettingsBool(PREF_ALLOW_INSECURE)
+                MmkvManager.decodeSettingsBool(PREF_ALLOW_INSECURE, true)
             } else {
                 allowinsecures[allowInsecureField].toBoolean()
             }

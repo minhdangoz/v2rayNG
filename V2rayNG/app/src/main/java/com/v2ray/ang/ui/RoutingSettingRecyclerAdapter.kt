@@ -19,27 +19,29 @@ class RoutingSettingRecyclerAdapter(val activity: RoutingSettingActivity) : Recy
     override fun getItemCount() = mActivity.rulesets.size
 
     override fun onBindViewHolder(holder: MainViewHolder, position: Int) {
-        val ruleset = mActivity.rulesets[position]
+        val ruleset = mActivity.rulesets.getOrNull(position)
+        if(ruleset != null){
+            holder.itemRoutingSettingBinding.remarks.text = "${ruleset.remarks}"
+            holder.itemRoutingSettingBinding.domainIp.text = (ruleset.domain ?: ruleset.ip ?: ruleset.port)?.toString()
+            holder.itemRoutingSettingBinding.outboundTag.text = ruleset.outboundTag
+            holder.itemRoutingSettingBinding.chkEnable.isChecked = ruleset.enabled
+            holder.itemRoutingSettingBinding.imgLocked.isVisible = ruleset.locked == true
+            holder.itemView.setBackgroundColor(Color.TRANSPARENT)
 
-        holder.itemRoutingSettingBinding.remarks.text = ruleset.remarks
-        holder.itemRoutingSettingBinding.domainIp.text = (ruleset.domain ?: ruleset.ip ?: ruleset.port)?.toString()
-        holder.itemRoutingSettingBinding.outboundTag.text = ruleset.outboundTag
-        holder.itemRoutingSettingBinding.chkEnable.isChecked = ruleset.enabled
-        holder.itemRoutingSettingBinding.imgLocked.isVisible = ruleset.locked == true
-        holder.itemView.setBackgroundColor(Color.TRANSPARENT)
+            holder.itemRoutingSettingBinding.layoutEdit.setOnClickListener {
+                mActivity.startActivity(
+                    Intent(mActivity, RoutingEditActivity::class.java)
+                        .putExtra("position", position)
+                )
+            }
 
-        holder.itemRoutingSettingBinding.layoutEdit.setOnClickListener {
-            mActivity.startActivity(
-                Intent(mActivity, RoutingEditActivity::class.java)
-                    .putExtra("position", position)
-            )
+            holder.itemRoutingSettingBinding.chkEnable.setOnCheckedChangeListener { it, isChecked ->
+                if (!it.isPressed) return@setOnCheckedChangeListener
+                ruleset.enabled = isChecked
+                SettingsManager.saveRoutingRuleset(position, ruleset)
+            }
         }
 
-        holder.itemRoutingSettingBinding.chkEnable.setOnCheckedChangeListener { it, isChecked ->
-            if (!it.isPressed) return@setOnCheckedChangeListener
-            ruleset.enabled = isChecked
-            SettingsManager.saveRoutingRuleset(position, ruleset)
-        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MainViewHolder {

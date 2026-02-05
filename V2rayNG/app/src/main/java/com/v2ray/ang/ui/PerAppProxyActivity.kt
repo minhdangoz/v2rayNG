@@ -19,6 +19,7 @@ import com.v2ray.ang.extension.toastSuccess
 import com.v2ray.ang.extension.v2RayApplication
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.service.V2RayVpnService
 import com.v2ray.ang.service.V2RayVpnService.Companion.initializeDefaultPerAppProxy
 import com.v2ray.ang.util.AppManagerUtil
 import com.v2ray.ang.util.HttpUtil

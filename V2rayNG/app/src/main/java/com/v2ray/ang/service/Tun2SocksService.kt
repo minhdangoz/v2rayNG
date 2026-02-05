@@ -47,11 +47,11 @@ class Tun2SocksService(
             "--loglevel", "notice"
         )
 
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6)) {
+        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6, true)) {
             cmd.add("--netif-ip6addr")
             cmd.add(vpnConfig.ipv6Router)
         }
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED)) {
+        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_DNS_ENABLED, true)) {
             val localDnsPort = Utils.parseInt(
                 MmkvManager.decodeSettingsString(AppConfig.PREF_LOCAL_DNS_PORT), 
                 AppConfig.PORT_LOCAL_DNS.toInt()

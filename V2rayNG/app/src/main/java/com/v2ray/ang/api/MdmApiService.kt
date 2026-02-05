@@ -15,9 +15,14 @@ import retrofit2.http.Query
 
 interface MdmApiService {
 
+    data class AppInfo(
+        val packageName: String,
+        val label: String
+    )
+
     data class PerAppProxyResponse(
         val enabled: Boolean,
-        val data: List<String>
+        val data: List<AppInfo>
     )
 
     // **Per-App Proxy list**

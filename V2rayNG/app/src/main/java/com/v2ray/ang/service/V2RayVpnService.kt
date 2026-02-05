@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
+import com.v2ray.ang.AppConfig.VPN
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.api.ApiResult
 import com.v2ray.ang.api.MdmApiService
@@ -56,7 +57,10 @@ class V2RayVpnService : VpnService(), ServiceControl {
                 setUnderlyingNetworks(arrayOf(network))
             }
 
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities
+            ) {
                 // it's a good idea to refresh capabilities
                 setUnderlyingNetworks(arrayOf(network))
             }
@@ -67,7 +71,15 @@ class V2RayVpnService : VpnService(), ServiceControl {
         }
     }
 
-    companion object{
+    companion object {
+
+        fun initDefaultSettings(){
+            MmkvManager.encodeSettings(AppConfig.PREF_PREFER_IPV6, true)
+            MmkvManager.encodeSettings(AppConfig.PREF_LOCAL_DNS_ENABLED, true)
+            MmkvManager.encodeSettings(AppConfig.PREF_APPEND_HTTP_PROXY, true)
+            MmkvManager.encodeSettings(AppConfig.PREF_ALLOW_INSECURE, true)
+        }
+
         /**
          * Initialize default per-app proxy list from backend.
          * Includes retry mechanism with exponential backoff.
@@ -77,7 +89,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
                 val mdmApiService: MdmApiService =
                     MdmRetrofitClient.createService(context, MdmApiService::class.java)
 
-                val maxRetries = 3
+                val maxRetries = 1
                 var attempt = 0
                 var success = false
                 var defaultApps: Set<String> = emptySet()
@@ -88,21 +100,33 @@ class V2RayVpnService : VpnService(), ServiceControl {
                         val result = mdmApiService.getPerAppProxyList()
                         when (result) {
                             is ApiResult.Success -> {
-                                defaultApps = result.data.data.toSet()
+                                defaultApps = result.data.data.map { it.packageName }.toSet()
                                 success = true
 
                                 val enabled = result.data.enabled
                                 MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY, enabled)
                             }
+
                             is ApiResult.Error -> {
-                                Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - API error: ${result.message}")
+                                Log.e(
+                                    AppConfig.TAG,
+                                    "Attempt $attempt/$maxRetries - API error: ${result.message}"
+                                )
                             }
+
                             is ApiResult.NetworkError -> {
-                                Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - Network error: ${result.message}")
+                                Log.e(
+                                    AppConfig.TAG,
+                                    "Attempt $attempt/$maxRetries - Network error: ${result.message}"
+                                )
                             }
                         }
                     } catch (e: Exception) {
-                        Log.e(AppConfig.TAG, "Attempt $attempt/$maxRetries - Exception: ${e.message}", e)
+                        Log.e(
+                            AppConfig.TAG,
+                            "Attempt $attempt/$maxRetries - Exception: ${e.message}",
+                            e
+                        )
                     }
 
                     if (!success && attempt < maxRetries) {
@@ -116,7 +140,9 @@ class V2RayVpnService : VpnService(), ServiceControl {
                 if (!success) {
                     Log.w(AppConfig.TAG, "Falling back to local default app list")
                     // Fall back to saved list or hardcoded if empty
-                    val existingApps = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET).orEmpty()
+                    val existingApps =
+                        MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)
+                            .orEmpty()
                     defaultApps = existingApps.ifEmpty {
                         setOf(
                             "com.zhiliaoapp.musically.go", // TikTok Lite
@@ -131,7 +157,10 @@ class V2RayVpnService : VpnService(), ServiceControl {
 
                 }
 
-                MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, defaultApps.toMutableSet())
+                MmkvManager.encodeSettings(
+                    AppConfig.PREF_PER_APP_PROXY_SET,
+                    defaultApps.toMutableSet()
+                )
 
                 Log.i(AppConfig.TAG, "Initialized per-app proxy list: $defaultApps")
 
@@ -144,7 +173,6 @@ class V2RayVpnService : VpnService(), ServiceControl {
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         V2RayServiceManager.serviceControl = SoftReference(this)
-
     }
 
     override fun onRevoke() {
@@ -162,14 +190,19 @@ class V2RayVpnService : VpnService(), ServiceControl {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        initDefaultSettings()
+
+        SettingsManager.initRoutingRulesets(this)
+
         CoroutineScope(Dispatchers.IO).launch {
+            if (V2RayServiceManager.startCoreLoop()) {
+                withContext(Dispatchers.Main) { startService() }
+            }
+
             val initialized = initializeDefaultPerAppProxy(this@V2RayVpnService)
 
             if (initialized) {
                 Log.i(AppConfig.TAG, "Proxy list ready, starting VPN core loop")
-                if (V2RayServiceManager.startCoreLoop()) {
-                    withContext(Dispatchers.Main) { startService() }
-                }
             } else {
                 Log.e(AppConfig.TAG, "Proxy list not initialized, VPN not started")
                 stopSelf()
@@ -281,7 +314,7 @@ class V2RayVpnService : VpnService(), ServiceControl {
         }
 
         // Configure IPv6 if enabled
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true) {
+        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6, true) == true) {
             builder.addAddress(vpnConfig.ipv6Client, 126)
             if (bypassLan) {
                 builder.addRoute("2000::", 3) // Currently only 1/8 of total IPv6 is in use
@@ -322,8 +355,13 @@ class V2RayVpnService : VpnService(), ServiceControl {
         // Android Q (API 29) and above: Configure metering and HTTP proxy
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
-            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) {
-                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
+            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY, true)) {
+                builder.setHttpProxy(
+                    ProxyInfo.buildDirectProxy(
+                        LOOPBACK,
+                        SettingsManager.getHttpPort()
+                    )
+                )
             }
         }
     }

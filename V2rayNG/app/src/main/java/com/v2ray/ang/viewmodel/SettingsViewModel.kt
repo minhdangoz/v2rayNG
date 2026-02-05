@@ -70,12 +70,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AppConfig.PREF_IS_BOOTED,
             AppConfig.PREF_SPEED_ENABLED,
             AppConfig.PREF_PROXY_SHARING,
-            AppConfig.PREF_LOCAL_DNS_ENABLED,
             AppConfig.PREF_FAKE_DNS_ENABLED,
-            AppConfig.PREF_APPEND_HTTP_PROXY,
-            AppConfig.PREF_ALLOW_INSECURE,
-            AppConfig.PREF_PREFER_IPV6,
-            AppConfig.PREF_PER_APP_PROXY,
             AppConfig.PREF_BYPASS_APPS,
             AppConfig.PREF_CONFIRM_REMOVE,
             AppConfig.PREF_START_SCAN_IMMEDIATE,
@@ -87,7 +82,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 -> {
                 MmkvManager.encodeSettings(key, sharedPreferences.getBoolean(key, false))
             }
-
+            AppConfig.PREF_PREFER_IPV6,
+            AppConfig.PREF_PER_APP_PROXY,
+            AppConfig.PREF_LOCAL_DNS_ENABLED,
+            AppConfig.PREF_APPEND_HTTP_PROXY,
+            AppConfig.PREF_ALLOW_INSECURE,
             AppConfig.PREF_SNIFFING_ENABLED -> {
                 MmkvManager.encodeSettings(key, sharedPreferences.getBoolean(key, true))
             }

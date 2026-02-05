@@ -29,6 +29,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class RoutingSettingActivity : BaseActivity() {
+    private val TAG = "RoutingSettingActivity"
+
     private val binding by lazy { ActivityRoutingSettingBinding.inflate(layoutInflater) }
 
     var rulesets: MutableList<RulesetItem> = mutableListOf()
@@ -198,7 +200,10 @@ class RoutingSettingActivity : BaseActivity() {
     @SuppressLint("NotifyDataSetChanged")
     fun refreshData() {
         rulesets.clear()
-        rulesets.addAll(MmkvManager.decodeRoutingRulesets() ?: mutableListOf())
+        SettingsManager.initRoutingRulesets(this)
+        val data = MmkvManager.decodeRoutingRulesets()
+        Log.i(TAG, "refreshData: data ${data?.size}")
+        rulesets.addAll(data ?: mutableListOf())
         adapter.notifyDataSetChanged()
     }
 }
